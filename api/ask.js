@@ -10,11 +10,15 @@ export default async function handler(req, res) {
     return res.status(400).json({ ok: false, error: "Missing question" });
   }
 
-  // ✅ credentials מפורשים - לא דרך URL
-  const MQTT_HOST = "stingray.rmq.cloudamqp.com";
-  const MQTT_PORT = 1883;
-  const MQTT_USER = "boxgsipv:boxgsipv";
-  const MQTT_PASS = "HIJGZvijZ7TZ17Cibc7k3BRYusmDTSYG";
+  // MQTT credentials come from environment variables (set them in Vercel → Settings → Environment Variables)
+  const MQTT_HOST = process.env.MQTT_HOST || "stingray.rmq.cloudamqp.com";
+  const MQTT_PORT = Number(process.env.MQTT_PORT || 1883);
+  const MQTT_USER = process.env.MQTT_USER;
+  const MQTT_PASS = process.env.MQTT_PASS;
+
+  if (!MQTT_USER || !MQTT_PASS) {
+    return res.status(500).json({ ok: false, error: "Server is missing MQTT_USER / MQTT_PASS" });
+  }
 
   const client = mqtt.connect(`mqtt://${MQTT_HOST}`, {
     port: MQTT_PORT,
