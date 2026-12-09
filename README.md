@@ -14,31 +14,35 @@
 
 ## What it does
 
-ADIBOT is the cloud side of a talking robot. A user types a question into a mobile-friendly web app; the question is
-delivered over **MQTT** to the robot, the robot answers, and the answer shows up in the app's conversation history.
+ADIBOT is a desk robot built on an **ESP32 with three screens**, plus a web app to talk to it.
+A user types a question on their phone; it travels over **MQTT** to the robot, the robot asks an AI model, shows the
+answer on its screen, and sends it back to the app.
 
-- 📱 **Works on any device**: installable as a PWA (add to home screen on iOS / Android)
-- ⚡ **Serverless**: two small Vercel functions, no server to keep running
-- 🔁 **Two-way messaging** through a cloud MQTT broker (CloudAMQP)
-- 💬 **Conversation history** with "waiting for robot" status and expandable long answers
+- 🤖 **AI assistant on the robot**: answers questions through OpenRouter and keeps short conversation context
+- ⏰ **Natural-language reminders**: "remind me tomorrow at 9 to call mom" is parsed into a date and time, validated, and shown as a pop-up when it is due
+- 🌤️ **Dashboard screen**: greeting, live clock, weather and upcoming reminders
+- 😊 **Animated face** on a round display that blinks at random intervals
+- 📱 **Web app on any device**: installable as a PWA, with conversation history and a "waiting for robot" status
+- ⚡ **Serverless backend**: two small Vercel functions and a cloud MQTT broker (CloudAMQP), no server to keep running
 
 ## How it works
 
 ```
  ┌──────────────┐  POST /api/ask   ┌─────────────────┐  robot/question  ┌──────────────┐
- │  Web app     │ ───────────────▶ │ Vercel function │ ───────────────▶ │              │
- │  (browser /  │                  └─────────────────┘                  │  MQTT broker │ ◀──▶  🤖 Robot
- │   phone)     │  GET /api/answer ┌─────────────────┐   robot/answer   │ (CloudAMQP)  │
- │              │ ◀─────────────── │ Vercel function │ ◀─────────────── │              │
+ │  Web app     │ ───────────────▶ │ Vercel function │ ───────────────▶ │              │      ┌──────────────┐
+ │  (browser /  │                  └─────────────────┘                  │  MQTT broker │ ◀──▶ │  🤖 ESP32    │ ──▶ OpenRouter (AI)
+ │   phone)     │  GET /api/answer ┌─────────────────┐   robot/answer   │ (CloudAMQP)  │      │  robot       │ ──▶ OpenWeather
+ │              │ ◀─────────────── │ Vercel function │ ◀─────────────── │              │      └──────────────┘
  └──────────────┘    (polling)     └─────────────────┘                  └──────────────┘
 ```
 
 1. The app sends the question to `/api/ask`, which publishes it to the MQTT topic **`robot/question`**.
-2. The robot listens on that topic, generates an answer and publishes it to **`robot/answer`** as a retained message:
+2. The robot receives it, decides whether it is a normal question or a reminder request, and calls the AI model.
+3. The robot shows the answer on its screen (or schedules the reminder) and publishes it to **`robot/answer`** as a retained message:
    ```json
-   { "question": "...", "answer": "...", "ts": 12345 }
+   { "q": "...", "a": "...", "ts": 12345 }
    ```
-3. The app polls `/api/answer` once a second. A new `ts` value means a fresh answer, which is added to the history.
+4. The app polls `/api/answer` once a second. A new `ts` value means a fresh answer, which is added to the history.
 
 ## Project structure
 
@@ -48,12 +52,37 @@ delivered over **MQTT** to the robot, the robot answers, and the answer shows up
 | `manifest.json`, `adibot-icon.png` | PWA manifest and icon |
 | `api/ask.js` | Serverless function: publishes a question to `robot/question` |
 | `api/answer.js` | Serverless function: reads the latest message from `robot/answer` |
+| `robot/MyRobot61main/` | ESP32 firmware (Arduino sketch) |
+| ↳ `MyRobot61main.ino` | Entry point: WiFi, creates the three screens, main loop |
+| ↳ `MyRobot61A.*` | Screen A: MQTT, AI requests, reminder parsing and date validation, scrolling answer view |
+| ↳ `MyRobot61B.*` | Screen B: dashboard with clock (NTP), weather, sorted reminders and pop-up alerts |
+| ↳ `MyRobot61C.*` | Screen C: animated blinking face |
+| ↳ `secrets.example.h` | Template for WiFi, API and MQTT credentials |
+
+## The robot
+
+| Part | Details |
+|---|---|
+| Board | ESP32 Dev Module |
+| Screen A (answers) | 480×320 TFT with touch, driven by TFT_eSPI (pins set in TFT_eSPI's `User_Setup.h`) |
+| Screen B (dashboard) | ILI9488 480×320 on HSPI: CS 16, DC 17, RST 15, SCK 14, MOSI 13; XPT2046 touch CS 22 |
+| Screen C (face) | GC9A01 240×240 round display, sharing VSPI with screen A: CS 25, DC 26, RST 27 (SCK 18, MOSI 23) |
+
+**Arduino libraries:** TFT_eSPI · GFX Library for Arduino (Arduino_GFX) · XPT2046_Touchscreen · ArduinoJson · PubSubClient
+
+**Flashing the firmware**
+
+1. Install the [ESP32 board package](https://docs.espressif.com/projects/arduino-esp32/en/latest/installing.html) and the libraries above in Arduino IDE.
+2. In `robot/MyRobot61main/`, copy `secrets.example.h` to `secrets.h` and fill in your WiFi, OpenRouter, OpenWeather and MQTT details.
+3. Open `MyRobot61main.ino`, select **ESP32 Dev Module** and upload.
 
 ## Tech stack
 
-HTML · CSS · JavaScript · Node.js · [Vercel Serverless Functions](https://vercel.com/docs/functions) · MQTT ([mqtt.js](https://github.com/mqttjs/MQTT.js)) · [CloudAMQP](https://www.cloudamqp.com/)
+**Robot:** C++ · ESP32 · Arduino · MQTT (PubSubClient) · OpenRouter API · OpenWeather API · NTP
 
-## Running it yourself
+**Web:** HTML · CSS · JavaScript · Node.js · [Vercel Serverless Functions](https://vercel.com/docs/functions) · MQTT ([mqtt.js](https://github.com/mqttjs/MQTT.js)) · [CloudAMQP](https://www.cloudamqp.com/)
+
+## Running the web app yourself
 
 1. Create an MQTT broker (for example a free CloudAMQP instance) and note its host, username and password.
 2. Fork this repository and import it into [Vercel](https://vercel.com/new).
